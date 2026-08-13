@@ -1,0 +1,20 @@
+# Entorno virtual
+venv/
+.venv/
+
+# Cache de Python
+__pycache__/
+*.pyc
+
+# Datasets pesados
+data/raw/*
+data/processed/*
+!data/**/.gitkeep
+
+# Modelos pesados (.pth, .h5, .pt, .onnx)
+models/*
+!models/.gitkeep
+
+# Archivos de entorno y configuración local
+.env
+.vscode/
