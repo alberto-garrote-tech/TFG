@@ -1,88 +1,94 @@
+import os
 import streamlit as st
 from PIL import Image
-
-# 1. Importamos nuestros componentes visuales modulares
+from src.model import DiagnosticoOncologicoModel
 from src.ui_components import (
     configurar_cabecera,
     renderizar_panel_lateral,
-    mostrar_ficha_tecnica_imagen,
-    mostrar_resultados_clasificacion
+    mostrar_ficha_tecnica,
+    mostrar_diagnostico,
+    mostrar_pestana_metricas,
+    mostrar_pestana_metodologia
 )
 
-# 2. Importamos el clasificador de PyTorch
-from src.model import ClasificadorPyTorch
-
-# --- CONFIGURACIÓN DE PÁGINA ---
+# Configuración básica de Streamlit
 st.set_page_config(
-    page_title="TFG - Clasificación por IA",
-    page_icon="🧠",
+    page_title="Sistema de Diagnóstico Histopatológico - TFG",
+    page_icon="🔬",
     layout="wide"
 )
 
-# --- CARGA DEL MODELO EN CACHÉ ---
+# Rutas de artefactos
+MODEL_PATH = os.path.join("models", "best_model.pth")
+
+# Gestión del estado de sesión
+if "diagnostico_actual" not in st.session_state:
+    st.session_state.diagnostico_actual = None
+if "archivo_id" not in st.session_state:
+    st.session_state.archivo_id = None
+
+
 @st.cache_resource
-def cargar_modelo():
-    """
-    Carga e instancia el modelo de PyTorch en memoria una sola vez.
-    Esto evita recargar la red neuronal en cada clic del usuario.
-    """
-    return ClasificadorPyTorch()
+def obtener_modelo():
+    """Carga el modelo en caché usando los pesos entrenados si existen."""
+    pesos = MODEL_PATH if os.path.exists(MODEL_PATH) else None
+    return DiagnosticoOncologicoModel(
+        weights_path=pesos,
+        classes=["Benigno", "Maligno"]
+    )
 
-def ejecutar_inferencia_real(imagen_pil):
-    """Llama al motor de PyTorch para procesar la imagen subida."""
-    modelo = cargar_modelo()
-    resultado = modelo.predecir(imagen_pil, top_k=3)
-    return resultado
 
-# --- FLUJO PRINCIPAL DE LA APLICACIÓN ---
 def main():
-    # Renderizar componentes de interfaz
     configurar_cabecera()
-    umbral, mostrar_top3 = renderizar_panel_lateral()
+    umbral, mostrar_cam = renderizar_panel_lateral()
 
-    # Pestañas de trabajo
-    tab_analisis, tab_info = st.tabs(["🔍 Análisis de Muestras", "📐 Documentación Técnica"])
+    tab_eval, tab_metricas, tab_metodologia = st.tabs([
+        "🩺 Evaluación de Biopsia",
+        "📊 Rendimiento y Métricas",
+        "📚 Metodología Técnica"
+    ])
 
-    with tab_analisis:
-        st.subheader("1. Selección de Imagen")
-        archivo_subido = st.file_uploader(
-            "Carga una imagen en formato PNG, JPG o JPEG", 
+    with tab_eval:
+        archivo = st.file_uploader(
+            "Cargue una muestra histopatológica (PNG, JPG, JPEG)",
             type=["png", "jpg", "jpeg"]
         )
 
-        if archivo_subido is not None:
-            # Cargar imagen con PIL
-            imagen_pil = Image.open(archivo_subido)
-            
-            col_visor, col_datos = st.columns([1.2, 1])
-            
+        if archivo:
+            # Si se sube una muestra diferente, resetear inferencia previa
+            if st.session_state.archivo_id != archivo.file_id:
+                st.session_state.diagnostico_actual = None
+                st.session_state.archivo_id = archivo.file_id
+
+            img = Image.open(archivo)
+            col_visor, col_info = st.columns([1.2, 1])
+
             with col_visor:
-                st.image(imagen_pil, caption=f"Muestra: {archivo_subido.name}", use_container_width=True)
-                
-            with col_datos:
-                mostrar_ficha_tecnica_imagen(imagen_pil, archivo_subido.name)
+                st.image(img, caption=f"Muestra cargada: {archivo.name}", use_container_width=True)
+
+            with col_info:
+                mostrar_ficha_tecnica(img, archivo.name)
                 st.write("")
-                btn_procesar = st.button("🚀 Analizar Muestra con PyTorch", type="primary", use_container_width=True)
+                if st.button("🚀 Analizar Muestra con ResNet-18", type="primary", use_container_width=True):
+                    with st.spinner("Procesando muestra y extrayendo mapas Grad-CAM..."):
+                        modelo = obtener_modelo()
+                        st.session_state.diagnostico_actual = modelo.inferir_y_explicar(img)
 
-            if btn_procesar:
+            # Persistencia visual de los resultados
+            if st.session_state.diagnostico_actual:
                 st.divider()
-                st.subheader("2. Resultados del Diagnóstico")
-                
-                with st.spinner("Procesando imagen a través de la red neuronal PyTorch (ResNet-18)..."):
-                    resultado = ejecutar_inferencia_real(imagen_pil)
-                    
-                mostrar_resultados_clasificacion(resultado, umbral, mostrar_top3)
+                mostrar_diagnostico(st.session_state.diagnostico_actual, umbral, mostrar_cam)
         else:
-            st.info("👋 Por favor, sube un archivo de imagen en el selector superior para comenzar la evaluación.")
+            st.session_state.diagnostico_actual = None
+            st.session_state.archivo_id = None
+            st.info("👋 Por favor, seleccione o arrastre una imagen histopatológica para comenzar.")
 
-    with tab_info:
-        st.subheader("Especificaciones de la Red Neuronal")
-        st.markdown("""
-        * **Framework Backend:** PyTorch (Torchvision).
-        * **Arquitectura:** ResNet-18 (Residual Neural Network de 18 capas).
-        * **Pesos Preentrenados:** ImageNet (DEFAULT weights).
-        * **Preprocesamiento:** Redimensionado a `224x224` px, conversión a Tensor y normalización con medias/desviaciones estándar estándar de ImageNet.
-        """)
+    with tab_metricas:
+        mostrar_pestana_metricas()
+
+    with tab_metodologia:
+        mostrar_pestana_metodologia()
+
 
 if __name__ == "__main__":
     main()

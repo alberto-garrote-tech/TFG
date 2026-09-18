@@ -1,20 +1,22 @@
-# Entorno virtual
+# Entorno virtual y caché de Python
 venv/
-.venv/
-
-# Cache de Python
 __pycache__/
 *.pyc
 
-# Datasets pesados
-data/raw/*
-data/processed/*
-!data/**/.gitkeep
+# Dataset e imágenes pesadas (los 4 GB no se suben)
+data/
+*.zip
+*.tar.gz
 
-# Modelos pesados (.pth, .h5, .pt, .onnx)
-models/*
-!models/.gitkeep
+# Archivos pesados de pesos binarios (superan el límite de GitHub)
+models/*.pth
+models/*.pt
 
-# Archivos de entorno y configuración local
+# Archivos de entorno y credenciales
 .env
+kaggle.json
+
+# Temporales de IDE / Sistema
 .vscode/
+.idea/
+.DS_Store

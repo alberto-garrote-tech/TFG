@@ -1,73 +1,99 @@
+import os
 import torch
+import torch.nn as nn
+import numpy as np
+import cv2
+from PIL import Image
 import torchvision.transforms as transforms
 from torchvision.models import resnet18, ResNet18_Weights
-from PIL import Image
 
-class ClasificadorPyTorch:
-    def __init__(self):
-        """
-        Carga el modelo preentrenado ResNet18 y define las
-        transformaciones necesarias para las imágenes de entrada.
-        """
-        # 1. Cargar pesos preentrenados oficiales de ImageNet
-        self.weights = ResNet18_Weights.DEFAULT
-        self.model = resnet18(weights=self.weights)
+class DiagnosticoOncologicoModel:
+    def __init__(self, weights_path: str = None, classes: list = None):
+        self.device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
+        self.classes = classes if classes else ["Benigno", "Maligno"]
         
-        # Poner el modelo en modo evaluación (desactiva Dropout, BatchNorm, etc.)
+        # Arquitectura base
+        self.model = resnet18(weights=ResNet18_Weights.DEFAULT)
+        num_ftrs = self.model.fc.in_features
+        self.model.fc = nn.Linear(num_ftrs, len(self.classes))
+        
+        # Cargar pesos entrenados si existen
+        if weights_path and os.path.exists(weights_path):
+            checkpoint = torch.load(weights_path, map_location=self.device)
+            state_dict = checkpoint.get("state_dict", checkpoint)
+            self.model.load_state_dict(state_dict)
+            
+        self.model.to(self.device)
         self.model.eval()
-        
-        # Obtener las categorías/etiquetas originales
-        self.categories = self.weights.meta["categories"]
 
-        # 2. Pipeline de preprocesamiento estándar de PyTorch
+        # Hooks para Grad-CAM sobre la última capa convolucional
+        self.gradients = None
+        self.activations = None
+        self._register_hooks()
+
+        # Pipeline de preprocesamiento clínico
         self.transform = transforms.Compose([
             transforms.Resize((224, 224)),
             transforms.ToTensor(),
-            transforms.Normalize(
-                mean=[0.485, 0.456, 0.406], 
-                std=[0.229, 0.224, 0.225]
-            )
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
         ])
 
-    def preprocesar_imagen(self, imagen_pil: Image.Image) -> torch.Tensor:
-        """Convierte una imagen PIL a un Tensor listo para la red neuronal."""
-        # Asegurar que la imagen está en formato RGB (3 canales)
+    def _register_hooks(self):
+        target_layer = self.model.layer4[-1]
+        def forward_hook(module, input, output):
+            self.activations = output.detach()
+        def backward_hook(module, grad_input, grad_output):
+            self.gradients = grad_output[0].detach()
+
+        target_layer.register_forward_hook(forward_hook)
+        target_layer.register_full_backward_hook(backward_hook)
+
+    def preprocesar(self, imagen_pil: Image.Image) -> torch.Tensor:
         if imagen_pil.mode != "RGB":
             imagen_pil = imagen_pil.convert("RGB")
-            
-        tensor_imagen = self.transform(imagen_pil)
-        # Añadir dimensión de batch: (3, 224, 224) -> (1, 3, 224, 224)
-        return tensor_imagen.unsqueeze(0)
+        return self.transform(imagen_pil).unsqueeze(0).to(self.device)
 
-    def predecir(self, imagen_pil: Image.Image, top_k: int = 3) -> dict:
-        """
-        Ejecuta el paso de inferencia (Feed-Forward) y devuelve
-        las top-k clases más probables con sus porcentajes.
-        """
-        tensor_entrada = self.preprocesar_imagen(imagen_pil)
+    def inferir_y_explicar(self, imagen_pil: Image.Image):
+        tensor = self.preprocesar(imagen_pil)
+        tensor.requires_grad = True
+        
+        output = self.model(tensor)
+        probs = torch.nn.functional.softmax(output[0], dim=0)
+        
+        score, pred_idx = torch.max(probs, dim=0)
+        clase_predicha = self.classes[pred_idx.item()]
+        confianza = score.item()
 
-        # Ejecutar inferencia sin calcular gradientes (ahorra memoria y tiempo)
-        with torch.no_grad():
-            outputs = self.model(tensor_entrada)
-            # Convertir logits en probabilidades con Softmax
-            probabilities = torch.nn.functional.softmax(outputs[0], dim=0)
+        # Grad-CAM backward pass
+        self.model.zero_grad()
+        output[0, pred_idx].backward()
 
-        # Extraer las top-k clases con mayor probabilidad
-        top_prob, top_catid = torch.topk(probabilities, top_k)
+        # Ponderación de canales según gradientes medios
+        pooled_gradients = torch.mean(self.gradients, dim=[0, 2, 3])
+        for i in range(self.activations.size(1)):
+            self.activations[:, i, :, :] *= pooled_gradients[i]
 
-        top_predicciones = {}
-        for i in range(top_k):
-            clase_nombre = self.categories[top_catid[i]].capitalize()
-            porcentaje = float(top_prob[i]) * 100
-            top_predicciones[clase_nombre] = round(porcentaje, 2)
+        heatmap = torch.mean(self.activations, dim=1).squeeze().cpu().numpy()
+        heatmap = np.maximum(heatmap, 0)
+        if np.max(heatmap) > 0:
+            heatmap /= np.max(heatmap)
 
-        # La clase con mayor probabilidad
-        clase_principal = list(top_predicciones.keys())[0]
-        confianza_principal = float(top_prob[0])
+        # Superposición del mapa térmico en la imagen original
+        img_np = np.array(imagen_pil.convert("RGB"))
+        heatmap_resized = cv2.resize(heatmap, (img_np.shape[1], img_np.shape[0]))
+        heatmap_colored = cv2.applyColorMap(np.uint8(255 * heatmap_resized), cv2.COLORMAP_JET)
+        heatmap_colored = cv2.cvtColor(heatmap_colored, cv2.COLOR_BGR2RGB)
+        
+        superposicion = np.uint8(0.6 * img_np + 0.4 * heatmap_colored)
+        imagen_cam = Image.fromarray(superposicion)
+
+        # Desglose de probabilidades
+        desglose = {self.classes[i]: round(float(probs[i].item()) * 100, 2) for i in range(len(self.classes))}
 
         return {
-            "clase_principal": clase_principal,
-            "confianza": confianza_principal,
-            "detalles": f"Inferencia ejecutada con éxito sobre arquitectura ResNet-18 en PyTorch.",
-            "top_predicciones": top_predicciones
+            "clase": clase_predicha,
+            "confianza": confianza,
+            "desglose": desglose,
+            "cam_pil": imagen_cam,
+            "device": str(self.device)
         }
