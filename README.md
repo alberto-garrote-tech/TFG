@@ -6,7 +6,7 @@ Sistema de soporte a la decisión diagnóstica clínica para la clasificación d
 
 ## 📋 Características Principales
 
-* **Pipeline de Datos:** Descarga, balanceo y partición estratificada (80% train / 20% val) con aumentos invariantes a rotaciones microscópicas.
+* **Pipeline de Datos:** Descarga, balanceo y partición estratificada (80% train / 20% val).
 * **Modelo Convolucional:** *Transfer Learning* y *Fine-Tuning* sobre bloques residuales de ResNet-18 con optimizador Adam y regularización.
 * **Explicabilidad Clínica (XAI):** Generación de mapas de activación de clase Grad-CAM sobre la última capa convolucional (`layer4`) para justificar la toma de decisiones.
 * **Interfaz de Usuario:** Plataforma web en **Streamlit** con inferencia interactiva, selector de umbrales clínicos y módulo de métricas experimentales.
