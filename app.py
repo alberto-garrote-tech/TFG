@@ -40,7 +40,9 @@ def obtener_modelo():
 
 def main():
     configurar_cabecera()
-    umbral, mostrar_cam = renderizar_panel_lateral()
+    
+    # 1. CORREGIDO: Recogemos los 3 valores que devuelve ahora el panel lateral
+    umbral, mostrar_cam, umbral_xai = renderizar_panel_lateral()
 
     tab_eval, tab_metricas, tab_metodologia = st.tabs([
         "🩺 Evaluación de Biopsia",
@@ -72,7 +74,11 @@ def main():
                 if st.button("🚀 Analizar Muestra con ResNet-18", type="primary", use_container_width=True):
                     with st.spinner("Procesando muestra y extrayendo mapas Grad-CAM..."):
                         modelo = obtener_modelo()
-                        st.session_state.diagnostico_actual = modelo.inferir_y_explicar(img)
+                        # 2. CORREGIDO: Pasamos el umbral XAI del slider al método del modelo
+                        st.session_state.diagnostico_actual = modelo.inferir_y_explicar(
+                            img, 
+                            umbral_activacion=umbral_xai
+                        )
 
             # Persistencia visual de los resultados
             if st.session_state.diagnostico_actual:

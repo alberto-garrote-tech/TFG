@@ -53,7 +53,7 @@ class DiagnosticoOncologicoModel:
             imagen_pil = imagen_pil.convert("RGB")
         return self.transform(imagen_pil).unsqueeze(0).to(self.device)
 
-    def inferir_y_explicar(self, imagen_pil: Image.Image):
+    def inferir_y_explicar(self, imagen_pil: Image.Image, umbral_activacion: float = 0.4):
         tensor = self.preprocesar(imagen_pil)
         tensor.requires_grad = True
         
@@ -78,9 +78,31 @@ class DiagnosticoOncologicoModel:
         if np.max(heatmap) > 0:
             heatmap /= np.max(heatmap)
 
-        # Superposición del mapa térmico en la imagen original
+        # Dimensiones originales de la imagen de la biopsia
         img_np = np.array(imagen_pil.convert("RGB"))
-        heatmap_resized = cv2.resize(heatmap, (img_np.shape[1], img_np.shape[0]))
+        h_orig, w_orig = img_np.shape[:2]
+
+        # Redimensionar el heatmap al tamaño original de la biopsia
+        heatmap_resized = cv2.resize(heatmap, (w_orig, h_orig))
+
+        # =========================================================================
+        # NUEVO: CÁLCULO DE PORCENTAJE DE ÁREA AFECTADA (DESCARTANDO FONDO BLANCO)
+        # =========================================================================
+        # 1. Convertir imagen original a escala de grises para detectar el fondo blanco (brillo > 230)
+        grises = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+        mascara_tejido = grises < 230  # True donde hay tejido real analizable
+        
+        if mascara_tejido.sum() > 0:
+            # 2. Filtrar el mapa térmico aplicando la máscara de tejido útil
+            heatmap_tecido = heatmap_resized * mascara_tejido
+            # 3. Contar píxeles que superan el umbral clínico respecto al total de tejido real
+            pixeles_sospechosos = np.sum((heatmap_tecido > umbral_activacion) & mascara_tejido)
+            porcentaje_afectacion = (pixeles_sospechosos / mascara_tejido.sum()) * 100
+        else:
+            porcentaje_afectacion = 0.0
+        # =========================================================================
+
+        # Superposición del mapa térmico en la imagen original
         heatmap_colored = cv2.applyColorMap(np.uint8(255 * heatmap_resized), cv2.COLORMAP_JET)
         heatmap_colored = cv2.cvtColor(heatmap_colored, cv2.COLOR_BGR2RGB)
         
@@ -93,6 +115,7 @@ class DiagnosticoOncologicoModel:
         return {
             "clase": clase_predicha,
             "confianza": confianza,
+            "porcentaje_afectacion": round(float(porcentaje_afectacion), 2),  # <--- Nuevo valor devuelto
             "desglose": desglose,
             "cam_pil": imagen_cam,
             "device": str(self.device)

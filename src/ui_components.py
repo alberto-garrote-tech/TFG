@@ -20,6 +20,16 @@ def renderizar_panel_lateral():
     with st.sidebar:
         st.header("⚙️ Parámetros de Control")
         umbral_alerta = st.slider("Umbral de Decisión Diagnóstica", 0.50, 0.95, 0.70, 0.05)
+        
+        # NUEVO: Slider para regular el umbral clínico del Grad-CAM que se pasa al modelo
+        st.markdown("---")
+        st.markdown("### 🎛️ Parámetros XAI")
+        umbral_xai = st.slider(
+            "Umbral de Activación Grad-CAM", 
+            min_value=0.1, max_value=0.9, value=0.4, step=0.05,
+            help="Define la sensibilidad del mapa térmico para calcular el porcentaje de tejido sospechoso."
+        )
+
         mostrar_cam = st.toggle("Activar Mapa Térmico Grad-CAM", value=True)
 
         st.divider()
@@ -36,7 +46,7 @@ def renderizar_panel_lateral():
             "Herramienta experimental de soporte a la decisión diagnóstica. "
             "No sustituye la confirmación por un patólogo colegiado."
         )
-    return umbral_alerta, mostrar_cam
+    return umbral_alerta, mostrar_cam, umbral_xai
 
 
 def mostrar_ficha_tecnica(imagen_pil, nombre_archivo):
@@ -51,6 +61,7 @@ def mostrar_ficha_tecnica(imagen_pil, nombre_archivo):
 def mostrar_diagnostico(res, umbral, mostrar_cam):
     clase = res["clase"]
     conf = res["confianza"]
+    porcentaje_afectacion = res.get("porcentaje_afectacion", 0.0)
     es_maligno = "malign" in clase.lower()
 
     if es_maligno and conf >= umbral:
@@ -60,11 +71,18 @@ def mostrar_diagnostico(res, umbral, mostrar_cam):
     else:
         st.warning(f"⚠️ **Resultado Inconcluso:** Confianza ({conf * 100:.1f}%) inferior al umbral seleccionado ({umbral * 100:.1f}%).")
 
-    col_m1, col_m2 = st.columns(2)
+    # MODIFICADO: Dividimos en 3 columnas en lugar de 2 para incluir el porcentaje de afectación tisular
+    col_m1, col_m2, col_m3 = st.columns(3)
     with col_m1:
         st.metric("Patología Estimada", clase)
     with col_m2:
         st.metric("Grado de Certeza", f"{conf * 100:.1f}%")
+    with col_m3:
+        st.metric(
+            "Área Sospechosa", 
+            f"{porcentaje_afectacion:.2f}%",
+            help="Porcentaje de superficie tisular (excluyendo fondo blanco) que supera el umbral de activación."
+        )
 
     st.progress(conf)
 
